@@ -19,6 +19,15 @@ from pathlib import Path
 
 import yaml
 from garminconnect import Garmin
+from garminconnect.workout import (
+    ConditionType,
+    ExecutableStep,
+    RepeatGroup,
+    RunningWorkout,
+    StepType,
+    TargetType,
+    WorkoutSegment,
+)
 
 TOKEN_DIR = Path(".garminconnect").expanduser()
 WORKOUTS_DIR = Path("workouts")
@@ -154,102 +163,57 @@ def parse_pace(value: str) -> tuple[float, float]:
 
 
 # ============================================================
-# Garmin step builders (matching full API payload format)
+# Garmin step builders (returning typed Pydantic models)
 # ============================================================
 
 _NO_TARGET = {
-    "workoutTargetTypeId": 1,
+    "workoutTargetTypeId": TargetType.NO_TARGET,
     "workoutTargetTypeKey": "no.target",
     "displayOrder": 1,
 }
 
 _PACE_TARGET = {
-    "workoutTargetTypeId": 6,
+    "workoutTargetTypeId": TargetType.OPEN,
     "workoutTargetTypeKey": "pace.zone",
     "displayOrder": 6,
 }
 
-_STROKE_DEFAULT = {"strokeTypeId": 0, "strokeTypeKey": None, "displayOrder": 0}
-_EQUIP_DEFAULT = {"equipmentTypeId": 0, "equipmentTypeKey": None, "displayOrder": 0}
 
-
-def _base_executable_step(
-    step_order: int,
-    child_step_id: int | None,
-    step_type_id: int,
-    step_type_key: str,
-    end_condition_id: int,
-    end_condition_key: str,
-    end_condition_value: float | None = None,
-    target_type: dict | None = None,
-    target_one: float | None = None,
-    target_two: float | None = None,
-    description: str | None = None,
-) -> dict:
-    """Build a full ExecutableStepDTO matching Garmin's format."""
-    displayable = end_condition_key in ("time", "distance")
+def _make_step_type(step_type_id: int, step_type_key: str) -> dict:
     return {
-        "type": "ExecutableStepDTO",
-        "stepOrder": step_order,
-        "childStepId": child_step_id,
-        "stepType": {
-            "stepTypeId": step_type_id,
-            "stepTypeKey": step_type_key,
-            "displayOrder": step_type_id,
-        },
-        "description": description,
-        "endCondition": {
-            "conditionTypeId": end_condition_id,
-            "conditionTypeKey": end_condition_key,
-            "displayOrder": end_condition_id,
-            "displayable": displayable,
-        },
-        "endConditionValue": end_condition_value,
-        "preferredEndConditionUnit": None,
-        "endConditionCompare": None,
-        "targetType": target_type or _NO_TARGET,
-        "targetValueOne": target_one,
-        "targetValueTwo": target_two,
-        "targetValueUnit": None,
-        "zoneNumber": None,
-        "secondaryTargetType": None,
-        "secondaryTargetValueOne": None,
-        "secondaryTargetValueTwo": None,
-        "secondaryTargetValueUnit": None,
-        "secondaryZoneNumber": None,
-        "endConditionZone": None,
-        "strokeType": _STROKE_DEFAULT,
-        "equipmentType": _EQUIP_DEFAULT,
-        "category": None,
-        "exerciseName": None,
-        "workoutProvider": None,
-        "providerExerciseSourceId": None,
-        "weightValue": None,
-        "weightUnit": None,
+        "stepTypeId": step_type_id,
+        "stepTypeKey": step_type_key,
+        "displayOrder": step_type_id,
     }
 
 
-def make_warmup_step(step_order: int, seconds: float) -> dict:
-    return _base_executable_step(
-        step_order=step_order,
-        child_step_id=None,
-        step_type_id=1,
-        step_type_key="warmup",
-        end_condition_id=2,
-        end_condition_key="time",
-        end_condition_value=seconds,
+def _make_end_condition(condition_id: int, condition_key: str) -> dict:
+    displayable = condition_key in ("time", "distance")
+    return {
+        "conditionTypeId": condition_id,
+        "conditionTypeKey": condition_key,
+        "displayOrder": condition_id,
+        "displayable": displayable,
+    }
+
+
+def make_warmup_step(step_order: int, seconds: float) -> ExecutableStep:
+    return ExecutableStep(
+        stepOrder=step_order,
+        stepType=_make_step_type(StepType.WARMUP, "warmup"),
+        endCondition=_make_end_condition(ConditionType.TIME, "time"),
+        endConditionValue=seconds,
+        targetType=_NO_TARGET,
     )
 
 
-def make_cooldown_step(step_order: int, seconds: float) -> dict:
-    return _base_executable_step(
-        step_order=step_order,
-        child_step_id=None,
-        step_type_id=2,
-        step_type_key="cooldown",
-        end_condition_id=2,
-        end_condition_key="time",
-        end_condition_value=seconds,
+def make_cooldown_step(step_order: int, seconds: float) -> ExecutableStep:
+    return ExecutableStep(
+        stepOrder=step_order,
+        stepType=_make_step_type(StepType.COOLDOWN, "cooldown"),
+        endCondition=_make_end_condition(ConditionType.TIME, "time"),
+        endConditionValue=seconds,
+        targetType=_NO_TARGET,
     )
 
 
@@ -262,53 +226,61 @@ def make_interval_step(
     pace_fast_ms: float | None = None,
     pace_slow_ms: float | None = None,
     description: str | None = None,
-) -> dict:
+) -> ExecutableStep:
     """Build an interval step. Provide either distance_m or time_sec."""
     if distance_m is not None:
-        end_id, end_key, end_val = 3, "distance", distance_m
+        end_condition = _make_end_condition(ConditionType.DISTANCE, "distance")
+        end_value = distance_m
     else:
-        end_id, end_key, end_val = 2, "time", time_sec
+        end_condition = _make_end_condition(ConditionType.TIME, "time")
+        end_value = time_sec
 
-    target = _PACE_TARGET if pace_fast_ms is not None else None
+    target = _PACE_TARGET if pace_fast_ms is not None else _NO_TARGET
 
-    return _base_executable_step(
-        step_order=step_order,
-        child_step_id=child_step_id,
-        step_type_id=3,
-        step_type_key="interval",
-        end_condition_id=end_id,
-        end_condition_key=end_key,
-        end_condition_value=end_val,
-        target_type=target,
-        target_one=pace_fast_ms,
-        target_two=pace_slow_ms,
-        description=description,
+    # Extra fields (targetValueOne, targetValueTwo, description) are accepted
+    # at runtime by ExecutableStep's Config(extra="allow").
+    extra: dict = {}
+    if pace_fast_ms is not None:
+        extra["targetValueOne"] = pace_fast_ms
+    if pace_slow_ms is not None:
+        extra["targetValueTwo"] = pace_slow_ms
+    if description is not None:
+        extra["description"] = description
+
+    return ExecutableStep(
+        stepOrder=step_order,
+        childStepId=child_step_id,
+        stepType=_make_step_type(StepType.INTERVAL, "interval"),
+        endCondition=end_condition,
+        endConditionValue=end_value,
+        targetType=target,
+        **extra,
     )
 
 
-def make_rest_step(step_order: int, child_step_id: int | None, seconds: float) -> dict:
-    return _base_executable_step(
-        step_order=step_order,
-        child_step_id=child_step_id,
-        step_type_id=5,
-        step_type_key="rest",
-        end_condition_id=2,
-        end_condition_key="time",
-        end_condition_value=seconds,
+def make_rest_step(
+    step_order: int, child_step_id: int | None, seconds: float
+) -> ExecutableStep:
+    return ExecutableStep(
+        stepOrder=step_order,
+        childStepId=child_step_id,
+        stepType=_make_step_type(StepType.REST, "rest"),
+        endCondition=_make_end_condition(ConditionType.TIME, "time"),
+        endConditionValue=seconds,
+        targetType=_NO_TARGET,
     )
 
 
 def make_recovery_step(
     step_order: int, child_step_id: int | None, seconds: float
-) -> dict:
-    return _base_executable_step(
-        step_order=step_order,
-        child_step_id=child_step_id,
-        step_type_id=4,
-        step_type_key="recovery",
-        end_condition_id=2,
-        end_condition_key="time",
-        end_condition_value=seconds,
+) -> ExecutableStep:
+    return ExecutableStep(
+        stepOrder=step_order,
+        childStepId=child_step_id,
+        stepType=_make_step_type(StepType.RECOVERY, "recovery"),
+        endCondition=_make_end_condition(ConditionType.TIME, "time"),
+        endConditionValue=seconds,
+        targetType=_NO_TARGET,
     )
 
 
@@ -316,28 +288,30 @@ def make_repeat_group(
     step_order: int,
     child_step_id: int | None,
     iterations: int,
-    sub_steps: list[dict],
+    sub_steps: list[ExecutableStep | RepeatGroup],
     skip_last_rest: bool = False,
-) -> dict:
-    return {
-        "type": "RepeatGroupDTO",
-        "stepOrder": step_order,
-        "childStepId": child_step_id,
-        "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6},
-        "numberOfIterations": iterations,
-        "endConditionValue": float(iterations),
-        "preferredEndConditionUnit": None,
-        "endConditionCompare": None,
-        "endCondition": {
-            "conditionTypeId": 7,
+) -> RepeatGroup:
+    # skipLastRestStep is an extra field accepted by RepeatGroup's Config(extra="allow").
+    extra: dict = {}
+    if skip_last_rest:
+        extra["skipLastRestStep"] = True
+
+    return RepeatGroup(
+        stepOrder=step_order,
+        childStepId=child_step_id,
+        stepType=_make_step_type(StepType.REPEAT, "repeat"),
+        numberOfIterations=iterations,
+        endCondition={
+            "conditionTypeId": ConditionType.ITERATIONS,
             "conditionTypeKey": "iterations",
-            "displayOrder": 7,
+            "displayOrder": ConditionType.ITERATIONS,
             "displayable": False,
         },
-        "skipLastRestStep": skip_last_rest,
-        "smartRepeat": False,
-        "workoutSteps": sub_steps,
-    }
+        endConditionValue=float(iterations),
+        workoutSteps=sub_steps,
+        smartRepeat=False,
+        **extra,
+    )
 
 
 # ============================================================
@@ -399,8 +373,8 @@ def _parse_interval_value(raw: str) -> dict:
 
 def _parse_step(
     step_dict: dict, counter: _StepOrderCounter, child_step_id: int | None
-) -> dict:
-    """Parse a single YAML step dict into a Garmin step dict."""
+) -> ExecutableStep | RepeatGroup:
+    """Parse a single YAML step dict into a typed Garmin step model."""
     step_type = _detect_step_type(step_dict)
     raw_value = str(step_dict[step_type])
     label = step_dict.get("label")
@@ -462,14 +436,32 @@ def _parse_step(
         raise ValueError(f"Unknown step type: '{step_type}'")
 
 
-def parse_workout(workout_def: dict) -> tuple[dict, str | None]:
-    """Parse a YAML workout definition into a Garmin workout payload.
+def _estimate_duration(steps: list[ExecutableStep | RepeatGroup]) -> int:
+    """Estimate total workout duration in seconds by summing time-based steps.
+
+    Distance-based steps contribute 0 since we don't know the pace here.
+    Repeat groups multiply their inner step durations by the iteration count.
+    """
+    total = 0
+    for step in steps:
+        if isinstance(step, RepeatGroup):
+            inner = _estimate_duration(step.workoutSteps)
+            total += inner * step.numberOfIterations
+        else:
+            cond_key = (step.endCondition or {}).get("conditionTypeKey")
+            if cond_key == "time" and step.endConditionValue is not None:
+                total += int(step.endConditionValue)
+    return total
+
+
+def parse_workout(workout_def: dict) -> tuple[RunningWorkout, str | None]:
+    """Parse a YAML workout definition into a typed RunningWorkout model.
 
     Args:
         workout_def: A dict with keys: name, description (optional), date (optional), steps.
 
     Returns:
-        Tuple of (garmin_workout_dict, date_str_or_none).
+        Tuple of (RunningWorkout, date_str_or_none).
     """
     name = workout_def.get("name")
     if not name:
@@ -492,34 +484,37 @@ def parse_workout(workout_def: dict) -> tuple[dict, str | None]:
 
     # Parse all steps
     counter = _StepOrderCounter()
-    steps = []
+    steps: list[ExecutableStep | RepeatGroup] = []
     for step_def in step_defs:
         steps.append(_parse_step(step_def, counter, child_step_id=None))
 
-    workout = {
-        "workoutName": name,
-        "description": description,
-        "sportType": {"sportTypeId": 1, "sportTypeKey": "running", "displayOrder": 1},
-        "workoutSegments": [
-            {
-                "segmentOrder": 1,
-                "sportType": {
-                    "sportTypeId": 1,
-                    "sportTypeKey": "running",
-                    "displayOrder": 1,
-                },
-                "workoutSteps": steps,
-            }
+    sport_type = {"sportTypeId": 1, "sportTypeKey": "running", "displayOrder": 1}
+
+    # description is an extra field accepted by BaseWorkout's Config(extra="allow").
+    extra: dict = {}
+    if description:
+        extra["description"] = description
+
+    workout = RunningWorkout(
+        workoutName=name,
+        estimatedDurationInSecs=_estimate_duration(steps),
+        workoutSegments=[
+            WorkoutSegment(
+                segmentOrder=1,
+                sportType=sport_type,
+                workoutSteps=steps,
+            )
         ],
-    }
+        **extra,
+    )
 
     return workout, date_str
 
 
-def load_workouts_from_file(filepath: Path) -> list[tuple[dict, str | None]]:
+def load_workouts_from_file(filepath: Path) -> list[tuple[RunningWorkout, str | None]]:
     """Load and parse all workouts from a YAML file.
 
-    Returns list of (garmin_workout_dict, date_str_or_none) tuples.
+    Returns list of (RunningWorkout, date_str_or_none) tuples.
     """
     with open(filepath) as f:
         data = yaml.safe_load(f)
@@ -542,10 +537,10 @@ def load_workouts_from_file(filepath: Path) -> list[tuple[dict, str | None]]:
     return results
 
 
-def load_workouts(paths: list[Path]) -> list[tuple[dict, str | None, Path]]:
+def load_workouts(paths: list[Path]) -> list[tuple[RunningWorkout, str | None, Path]]:
     """Load workouts from multiple files.
 
-    Returns list of (garmin_workout_dict, date_str_or_none, source_file) tuples.
+    Returns list of (RunningWorkout, date_str_or_none, source_file) tuples.
     """
     all_workouts = []
     for path in paths:
@@ -563,55 +558,63 @@ def load_workouts(paths: list[Path]) -> list[tuple[dict, str | None, Path]]:
 # ============================================================
 
 
-def print_workout_summary(workout: dict, date_str: str | None = None):
+def print_workout_summary(workout: RunningWorkout, date_str: str | None = None):
     """Print a human-readable summary of the workout."""
-    print(f"\nWorkout: {workout['workoutName']}")
-    if workout.get("description"):
-        print(f"Description: {workout['description']}")
+    print(f"\nWorkout: {workout.workoutName}")
+    extra = workout.model_extra or {}
+    if extra.get("description"):
+        print(f"Description: {extra['description']}")
     if date_str:
         print(f"Scheduled: {date_str}")
     print("-" * 50)
-    _print_steps(workout["workoutSegments"][0]["workoutSteps"], indent=2)
+    _print_steps(workout.workoutSegments[0].workoutSteps, indent=2)
     print("-" * 50)
 
 
-def _print_steps(steps: list[dict], indent: int):
+def _print_steps(steps: list[ExecutableStep | RepeatGroup], indent: int):
     for step in steps:
         prefix = " " * indent
-        if step["type"] == "RepeatGroupDTO":
-            skip = " (skip last rest)" if step.get("skipLastRestStep") else ""
-            print(f"{prefix}Repeat {step['numberOfIterations']}x{skip}:")
-            _print_steps(step["workoutSteps"], indent + 2)
+        if isinstance(step, RepeatGroup):
+            extra = step.model_extra or {}
+            skip = " (skip last rest)" if extra.get("skipLastRestStep") else ""
+            print(f"{prefix}Repeat {step.numberOfIterations}x{skip}:")
+            _print_steps(step.workoutSteps, indent + 2)
         else:
-            step_type = step["stepType"]["stepTypeKey"]
+            step_type_key = (step.stepType or {}).get("stepTypeKey", "")
             duration = _format_duration(step)
             pace = _format_pace(step)
-            desc = step.get("description") or ""
-            line = f"{prefix}{step_type}: {duration} {pace}"
+            extra = step.model_extra or {}
+            desc = extra.get("description") or ""
+            line = f"{prefix}{step_type_key}: {duration} {pace}"
             if desc and desc not in line:
                 line += f"  [{desc}]"
             print(line.rstrip())
 
 
-def _format_duration(step: dict) -> str:
-    end_cond = step["endCondition"]["conditionTypeKey"]
-    if end_cond == "time":
-        secs = int(step["endConditionValue"])
+def _format_duration(step: ExecutableStep) -> str:
+    end_cond = (step.endCondition or {}).get("conditionTypeKey")
+    val = step.endConditionValue
+    if end_cond == "time" and val is not None:
+        secs = int(val)
         if secs >= 60:
             return f"{secs // 60}'{secs % 60:02d}\""
         return f'{secs}"'
-    elif end_cond == "distance":
-        meters = step["endConditionValue"]
-        return f"{int(meters)}m" if meters < 1000 else f"{meters / 1000:.0f}km"
+    elif end_cond == "distance" and val is not None:
+        return f"{int(val)}m" if val < 1000 else f"{val / 1000:.0f}km"
     return "lap button"
 
 
-def _format_pace(step: dict) -> str:
-    target_key = step["targetType"]["workoutTargetTypeKey"]
+def _format_pace(step: ExecutableStep) -> str:
+    target_key = (step.targetType or {}).get("workoutTargetTypeKey")
     if target_key != "pace.zone":
         return ""
-    fast_sec = round(1000 / step["targetValueOne"])
-    slow_sec = round(1000 / step["targetValueTwo"])
+    extra = step.model_extra or {}
+    fast_ms = extra.get("targetValueOne")
+    slow_ms = extra.get("targetValueTwo")
+    if fast_ms is None or slow_ms is None:
+        return ""
+    fast_sec = round(1000 / fast_ms)
+    slow_sec = round(1000 / slow_ms)
     return f"@ {fast_sec // 60}:{fast_sec % 60:02d}-{slow_sec // 60}:{slow_sec % 60:02d}/km"
 
 
@@ -621,14 +624,14 @@ def _format_pace(step: dict) -> str:
 
 
 def select_workouts(
-    all_workouts: list[tuple[dict, str | None, Path]],
-) -> list[tuple[dict, str | None]]:
+    all_workouts: list[tuple[RunningWorkout, str | None, Path]],
+) -> list[tuple[RunningWorkout, str | None]]:
     """Display menu and let user select which workouts to upload."""
     print("\nAvailable workouts:")
     print("-" * 60)
     for i, (w, d, src) in enumerate(all_workouts, 1):
         sched = f"  [{d}]" if d else ""
-        print(f"  {i}. {w['workoutName']}{sched}  ({src.name})")
+        print(f"  {i}. {w.workoutName}{sched}  ({src.name})")
     print("  A. Upload ALL workouts")
     print("-" * 60)
 
@@ -714,9 +717,9 @@ def main():
     client = login()
 
     for w, d in selected:
-        result = client.upload_workout(w)
+        result = client.upload_workout(w.to_dict())
         workout_id = result.get("workoutId", "unknown")
-        print(f"  Uploaded: {w['workoutName']} -> ID: {workout_id}")
+        print(f"  Uploaded: {w.workoutName} -> ID: {workout_id}")
         print(f"    https://connect.garmin.com/modern/workout/{workout_id}")
 
         # Schedule if date is provided
