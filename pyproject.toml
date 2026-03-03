@@ -7,3 +7,10 @@ dependencies = [
     "pydantic>=2.0",
     "pyyaml>=6.0",
 ]
+
+[project.scripts]
+garmin-workouts = "garmin_workouts.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["garmin_workouts*"]
+

@@ -3,3 +3,5 @@ workouts/
 __pycache__/
 .venv/
 .ruff_cache/
+
+*.egg-info/
