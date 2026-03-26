@@ -8,6 +8,10 @@ from garminconnect.workout import (
     TargetType,
 )
 
+# The garminconnect library has incorrect values for some condition types.
+# Garmin's actual API uses: time=2, distance=3
+_CONDITION_DISTANCE = 3
+
 # ---------------------------------------------------------------------------
 # Shared target-type descriptors
 # ---------------------------------------------------------------------------
@@ -92,7 +96,7 @@ def make_interval_step(
     a human-readable ``description``.
     """
     if distance_m is not None:
-        end_cond = _end_condition(ConditionType.DISTANCE, "distance")
+        end_cond = _end_condition(_CONDITION_DISTANCE, "distance")
         end_value = distance_m
     else:
         end_cond = _end_condition(ConditionType.TIME, "time")

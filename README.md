@@ -1,6 +1,6 @@
 # garmin-workouts
 
-Upload structured running workouts to Garmin Connect from YAML files. Workouts can optionally be scheduled on a specific date in your Garmin calendar.
+Upload and manage structured running workouts in Garmin Connect from YAML files. Workouts can optionally be scheduled on a specific date in your Garmin calendar.
 
 ## Requirements
 
@@ -15,17 +15,29 @@ Install the package in editable mode once:
 uv pip install -e .
 ```
 
-## Running
+## Commands
+
+### Upload workouts
 
 ```bash
-uv run garmin-workouts                       # load all workouts/*.yaml files
-uv run garmin-workouts workouts/week4.yaml   # load a specific file
-uv run garmin-workouts file1.yaml file2.yaml # load multiple files
+uv run garmin-workouts upload                       # load all workouts/*.yaml files
+uv run garmin-workouts upload workouts/week4.yaml   # load a specific file
+uv run garmin-workouts upload file1.yaml file2.yaml # load multiple files
 ```
 
 On the first run you will be prompted for your Garmin Connect email and password. Tokens are saved to `.garminconnect/` and reused on subsequent runs.
 
 After loading, the CLI shows a menu to select which workouts to upload, prints a summary of each selected workout, and asks for confirmation before uploading.
+
+### Delete a workout series
+
+Delete all workouts scheduled within a date range:
+
+```bash
+uv run garmin-workouts delete-series --from 2026-03-18 --to 2026-04-15
+```
+
+Fetches all workouts scheduled between the two dates (inclusive) from the Garmin calendar, lists them, and asks for confirmation before deleting.
 
 ## Defining workouts
 
@@ -48,12 +60,13 @@ See [WORKOUT_FORMAT.md](WORKOUT_FORMAT.md) for the full format reference includi
 
 ```
 garmin_workouts/
-├── config.py    # shared constants (paths, pace range, step types)
-├── parsers.py   # duration, distance and pace string parsers
-├── steps.py     # Garmin step model builders
-├── loader.py    # YAML → RunningWorkout parser
-├── auth.py      # Garmin Connect login and workout scheduling
-├── display.py   # human-readable workout summary
-└── cli.py       # command-line interface
-workouts/        # your YAML workout definitions go here
+├── config.py      # shared constants (paths, pace range, step types)
+├── parsers.py     # duration, distance and pace string parsers
+├── steps.py       # Garmin step model builders
+├── loader.py      # YAML → RunningWorkout parser
+├── auth.py        # Garmin Connect login
+├── client_ext.py  # extra Garmin API calls (schedule, delete, calendar)
+├── display.py     # human-readable workout summary
+└── cli.py         # command-line interface
+workouts/          # your YAML workout definitions go here
 ```

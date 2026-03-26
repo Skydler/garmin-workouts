@@ -1,9 +1,9 @@
 """Command-line interface for uploading Garmin workouts from YAML files.
 
 Usage:
-    python -m garmin_workouts                      # load all workouts/*.yaml files
-    python -m garmin_workouts workouts/week4.yaml  # load a specific file
-    python -m garmin_workouts file1.yaml file2.yaml
+    python -m garmin_workouts upload                      # load all workouts/*.yaml files
+    python -m garmin_workouts upload workouts/week4.yaml  # load a specific file
+    python -m garmin_workouts delete-series --from 2026-03-18 --to 2026-04-15
 
 First run will prompt for credentials and save tokens to .garminconnect/.
 Subsequent runs reuse the saved tokens.
@@ -11,15 +11,21 @@ Subsequent runs reuse the saved tokens.
 
 import argparse
 import sys
+from datetime import date
 from pathlib import Path
 
 from garminconnect.workout import RunningWorkout
 
 from .auth import login
-from .client_ext import schedule_workout
+from .client_ext import delete_workout, get_scheduled_workouts, schedule_workout
 from .config import WORKOUTS_DIR
 from .display import print_workout_summary
 from .loader import load_workouts
+
+
+# ---------------------------------------------------------------------------
+# upload subcommand
+# ---------------------------------------------------------------------------
 
 
 def _select_workouts(
@@ -57,19 +63,7 @@ def _select_workouts(
     return selected
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Upload running workouts to Garmin Connect from YAML files."
-    )
-    parser.add_argument(
-        "files",
-        nargs="*",
-        type=Path,
-        help="YAML workout files to load (default: all files in workouts/)",
-    )
-    args = parser.parse_args()
-
-    # Resolve which files to process.
+def cmd_upload(args: argparse.Namespace) -> None:
     if args.files:
         paths = args.files
     elif WORKOUTS_DIR.is_dir():
@@ -83,7 +77,7 @@ def main() -> None:
             file=sys.stderr,
         )
         print(
-            "Usage: python -m garmin_workouts [file1.yaml file2.yaml ...]",
+            "Usage: python -m garmin_workouts upload [file1.yaml file2.yaml ...]",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -127,3 +121,104 @@ def main() -> None:
                 )
 
     print(f"\nDone! {len(selected)} workout(s) uploaded successfully.")
+
+
+# ---------------------------------------------------------------------------
+# delete-series subcommand
+# ---------------------------------------------------------------------------
+
+
+def cmd_delete_series(args: argparse.Namespace) -> None:
+    from_date: date = args.from_date
+    to_date: date = args.to_date
+
+    if from_date > to_date:
+        print("Error: --from date must be before or equal to --to date.", file=sys.stderr)
+        sys.exit(1)
+
+    client = login()
+
+    print(f"Fetching workouts scheduled from {from_date} to {to_date}...")
+    items = get_scheduled_workouts(client, from_date, to_date)
+
+    if not items:
+        print("No scheduled workouts found in that date range.")
+        return
+
+    print(f"\nFound {len(items)} scheduled workout(s):")
+    print("-" * 60)
+    for item in sorted(items, key=lambda i: i["date"]):
+        print(f"  [{item['date']}] {item['title']}  (id: {item['workoutId']})")
+    print("-" * 60)
+
+    confirm = input(f"\nDelete {len(items)} workout(s) from Garmin Connect? [y/N] ")
+    if confirm.lower() != "y":
+        print("Cancelled.")
+        return
+
+    for item in items:
+        delete_workout(client, item["workoutId"])
+        print(f"  Deleted: [{item['date']}] {item['title']}")
+
+    print(f"\nDone! {len(items)} workout(s) deleted.")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def _parse_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Invalid date '{value}'. Use YYYY-MM-DD format.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Manage running workouts in Garmin Connect.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    # upload
+    upload_parser = subparsers.add_parser("upload", help="Upload workouts from YAML files.")
+    upload_parser.add_argument(
+        "files",
+        nargs="*",
+        type=Path,
+        help="YAML workout files (default: all files in workouts/)",
+    )
+
+    # delete-series
+    delete_parser = subparsers.add_parser(
+        "delete-series",
+        help="Delete all workouts scheduled within a date range.",
+    )
+    delete_parser.add_argument(
+        "--from",
+        dest="from_date",
+        required=True,
+        type=_parse_date,
+        metavar="YYYY-MM-DD",
+        help="Start date (inclusive).",
+    )
+    delete_parser.add_argument(
+        "--to",
+        dest="to_date",
+        required=True,
+        type=_parse_date,
+        metavar="YYYY-MM-DD",
+        help="End date (inclusive).",
+    )
+
+    args = parser.parse_args()
+
+    if args.command == "upload":
+        cmd_upload(args)
+    elif args.command == "delete-series":
+        cmd_delete_series(args)
+    else:
+        parser.print_help()
+        sys.exit(1)
